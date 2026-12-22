@@ -343,7 +343,8 @@ def generate_reference(
             from the same source, so a caller whose unique constraint
             rejected attempt 0 can offer attempt 1, and so on. Every
             attempt is itself deterministic, so a reference can be
-            recomputed later from the source and the attempt that won.
+            recomputed later from the source, the attempt that won and
+            the ``generated_at`` it was made with.
 
             Attempts are independent draws, not a walk through unused
             values: two of them can land on the same suffix, exactly as two

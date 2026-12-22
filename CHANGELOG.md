@@ -5,6 +5,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-22
+
+Documentation only. No reference changes, and neither does the API.
+
+### Fixed
+
+- **The README's SQLAlchemy example runs.** It subclassed
+  `DeclarativeBase` directly, which SQLAlchemy refuses, so copying it
+  raised `InvalidRequestError`. If you adapted it, check two more things:
+
+  - It retried on *any* `IntegrityError`. A duplicate `id` failed ten times
+    and was then reported as a suffix too short for the volume. It now
+    retries only when another order holds the reference.
+  - It did not store `generated_at`, and said the source and the attempt
+    were enough to recompute a reference. They are not: the date is part of
+    it. The example now has a `created_at` column, read from the clock once
+    so a retry at midnight stays in the same bucket. The `attempt`
+    docstring is corrected too.
+
+### Added
+
+- A test that runs the README's Python blocks, and calls the SQLAlchemy
+  example against a real database. The existing tests checked only that the
+  names in it exist.
+
 ## [1.1.0] - 2026-10-13
 
 ### Added
@@ -634,6 +659,7 @@ strings 0.1.0 produced.
 - `collision_probability()` and `max_references()` size the suffix using
   the birthday model.
 
+[1.1.1]: https://github.com/neosergio/compactref/releases/tag/v1.1.1
 [1.1.0]: https://github.com/neosergio/compactref/releases/tag/v1.1.0
 [1.0.0]: https://github.com/neosergio/compactref/releases/tag/v1.0.0
 [0.5.0]: https://github.com/neosergio/compactref/releases/tag/v0.5.0

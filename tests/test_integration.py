@@ -2,8 +2,9 @@
 
 The README used to print this as pseudocode, which is a way of saying "we
 have not run it". Here it runs: a real unique constraint, a real
-IntegrityError, and a real retry on a higher attempt. The README example
-is copied from this file rather than imagined.
+IntegrityError, and a real retry on a higher attempt. This version takes
+the scheme and the clock as arguments, so the tests can force a collision;
+tests/test_docs.py runs the README's own block.
 
 SQLite is enough. The constraint and the exception are what matter, and
 they behave the same on Postgres.
@@ -15,7 +16,7 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import String, create_engine, select
+from sqlalchemy import DateTime, String, create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -56,9 +57,13 @@ class Order(Base):
         unique=True,
     )
 
-    # Which attempt won. Stored so the reference can be recomputed later
-    # from the id alone.
+    # Which attempt won, and the instant the date came from. Stored so the
+    # reference can be recomputed later.
     attempt: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+    )
 
 
 class ReferenceExhausted(RuntimeError):
@@ -80,22 +85,34 @@ def create_order(
     harder; it means the suffix is too short for the volume, and
     expected_rejected_inserts() will have said so beforehand.
     """
+    # Read the clock once, so a retry at midnight stays in the same bucket.
+    created_at = generated_at or datetime.now(timezone.utc)
+
     for attempt in range(MAX_ATTEMPTS):
         reference = scheme.generate(
             order_id,
-            generated_at=generated_at,
+            generated_at=created_at,
             attempt=attempt,
         )
-        order = Order(id=order_id, reference=reference, attempt=attempt)
+        order = Order(
+            id=order_id,
+            reference=reference,
+            attempt=attempt,
+            created_at=created_at,
+        )
 
         try:
             with session.begin_nested():
                 session.add(order)
             return order
         except IntegrityError:
-            # The unique constraint fired. The same attempt would produce
-            # the same string forever, so the next one has to differ.
-            continue
+            # Only a reference held by another order is worth a retry. A
+            # duplicate id, or any other constraint, would fail every time.
+            holder = session.scalar(
+                select(Order.id).where(Order.reference == reference)
+            )
+            if holder is None or holder == order_id:
+                raise
 
     raise ReferenceExhausted(
         f"{MAX_ATTEMPTS} attempts collided for {order_id}. "
@@ -166,11 +183,12 @@ def test_a_taken_reference_is_retried_on_a_higher_attempt(
     assert ORDERS.verify(order.reference)
 
 
-def test_the_reference_recomputes_from_the_id_and_the_stored_attempt(
+def test_the_reference_recomputes_from_what_the_row_stores(
     session: Session,
 ) -> None:
-    # Why `attempt` is a column. Without it a retried reference cannot be
-    # derived again from the identifier.
+    # Why `attempt` and `created_at` are columns. Without the first a
+    # retried reference cannot be derived again; without the second, none
+    # can once the day has passed.
     at = datetime(2026, 7, 13, tzinfo=timezone.utc)
     order_id = "01J2H8NQPG6B5X8KGN97SX3R5C"
 
@@ -183,17 +201,36 @@ def test_the_reference_recomputes_from_the_id_and_the_stored_attempt(
 
     create_order(session, order_id, generated_at=at)
     session.commit()
+    session.expire_all()
 
     stored = session.scalar(select(Order).where(Order.id == order_id))
     assert stored is not None
 
     recomputed = ORDERS.generate(
         stored.id,
-        generated_at=at,
+        generated_at=stored.created_at,
         attempt=stored.attempt,
     )
 
     assert recomputed == stored.reference
+
+
+@pytest.mark.parametrize("day", [13, 14])
+def test_a_duplicate_id_is_not_mistaken_for_a_taken_reference(
+    session: Session, day: int
+) -> None:
+    """Same day or a later one, the caller hears the real error.
+
+    On the same day the reference is taken too -- by this very order -- so
+    asking only "is the reference taken?" would retry to exhaustion.
+    """
+    first = datetime(2026, 7, 13, tzinfo=timezone.utc)
+    create_order(session, "a", generated_at=first)
+    session.commit()
+    session.expunge_all()
+
+    with pytest.raises(IntegrityError):
+        create_order(session, "a", generated_at=first.replace(day=day))
 
 
 def test_a_hopeless_format_gives_up_rather_than_spinning(
