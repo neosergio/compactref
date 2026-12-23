@@ -409,6 +409,10 @@ class ReferenceExhausted(RuntimeError):
 
 
 def create_order(session: Session, order_id: str) -> Order:
+    # Flush the caller's own pending rows first, so an error in one of them
+    # surfaces as itself and not as a reference to retry.
+    session.flush()
+
     # Read the clock once, so a retry at midnight stays in the same bucket.
     created_at = datetime.now(timezone.utc)
 

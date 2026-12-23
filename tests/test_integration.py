@@ -85,6 +85,10 @@ def create_order(
     harder; it means the suffix is too short for the volume, and
     expected_rejected_inserts() will have said so beforehand.
     """
+    # Flush the caller's own pending rows first, so an error in one of them
+    # surfaces as itself and not as a reference to retry.
+    session.flush()
+
     # Read the clock once, so a retry at midnight stays in the same bucket.
     created_at = generated_at or datetime.now(timezone.utc)
 
@@ -231,6 +235,19 @@ def test_a_duplicate_id_is_not_mistaken_for_a_taken_reference(
 
     with pytest.raises(IntegrityError):
         create_order(session, "a", generated_at=first.replace(day=day))
+
+
+def test_a_callers_bad_pending_row_surfaces_as_itself(
+    session: Session,
+) -> None:
+    """Not as the PendingRollbackError of a query on a broken session."""
+    session.add(Order(id="a", reference="ORD-20260713-AAAAAAA"))
+    session.commit()
+
+    session.add(Order(id="b", reference="ORD-20260713-AAAAAAA"))
+
+    with pytest.raises(IntegrityError):
+        create_order(session, "c")
 
 
 def test_a_hopeless_format_gives_up_rather_than_spinning(
