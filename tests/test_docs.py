@@ -11,14 +11,17 @@ would be stale -- and then asserted that what remained existed, which was
 true by construction. A test that cannot fail is worse than no test: it
 reads as coverage.
 
-So these check three things that can genuinely fail:
+So these check four things that can genuinely fail:
 
 1. Every name the README imports from compactref exists. This is the bug
    above: a copied snippet must not raise ImportError.
 2. Every method the README calls on a scheme exists.
 3. No removed name is recommended, outside the sentence saying it is gone.
+4. Every Python block runs, top to bottom, as a reader would paste it. The
+   SQLAlchemy example named only things that exist and still raised on the
+   line that declared its table.
 
-They do not try to prove that every call in the README is one of ours. The
+The first three do not try to prove that every call is one of ours. The
 examples call SQLAlchemy, zoneinfo and the caller's own code, and an
 allowlist of everything foreign would need updating whenever an example
 grew a line -- brittle in the direction of noise, which teaches people to
@@ -29,8 +32,12 @@ from __future__ import annotations
 
 import pathlib
 import re
+from typing import Any
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 import compactref
 from compactref import CompactRef
@@ -43,7 +50,47 @@ REMOVED = {"expected_collisions", "verify_reference"}
 
 
 def readme() -> str:
-    return README.read_text()
+    return README.read_text(encoding="utf-8")
+
+
+# Blocks that are fragments by design, each named by a line only it has.
+NOT_RUNNABLE = {
+    "reference: Mapped[str] = mapped_column(\n    String(orders": (
+        "one column, out of the class that holds it"
+    ),
+    "raise ImproperlyConfigured(error)": "Django settings and a view's body",
+    "# before (0.4.0, 0.5.0)": "shows the call that 1.0.0 removed",
+}
+
+
+def run_the_readme() -> dict[str, Any]:
+    """Run every Python block in order, sharing one namespace.
+
+    Shared, because later blocks use names that earlier ones define, as a
+    reader going top to bottom would.
+    """
+    text = readme()
+    namespace: dict[str, Any] = {"__name__": "readme"}
+    skipped = set()
+
+    for match in re.finditer(r"^```python\n(.*?)^```", text, re.M | re.S):
+        block = match.group(1)
+        fragment = [marker for marker in NOT_RUNNABLE if marker in block]
+        if fragment:
+            skipped.update(fragment)
+            continue
+
+        # Padded so a traceback points at the README's own line number.
+        # dont_inherit, or this file's __future__ import would apply.
+        line = text.count("\n", 0, match.start(1))
+        code = compile(
+            "\n" * line + block, str(README), "exec", dont_inherit=True
+        )
+        exec(code, namespace)
+
+    assert skipped == set(NOT_RUNNABLE), "a skipped block is gone; drop it"
+
+    return namespace
 
 
 def imported_from_compactref() -> set[str]:
@@ -166,3 +213,33 @@ def test_the_sizing_table_names_the_real_functions(name: str) -> None:
     # worse than no table.
     assert hasattr(compactref, name)
     assert f"`{name}()`" in readme()
+
+
+def test_every_python_block_in_the_readme_runs() -> None:
+    assert "create_order" in run_the_readme()
+
+
+def test_the_readme_order_example_works_against_a_database() -> None:
+    """Defining create_order() proves little. Call it."""
+    example = run_the_readme()
+    order_class = example["Order"]
+    scheme = example["ORDERS"]
+
+    engine = create_engine("sqlite://")
+    order_class.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        order = example["create_order"](session, "a")
+        session.commit()
+
+        # The row alone is enough to derive the reference again.
+        assert order.reference == scheme.generate(
+            order.id, generated_at=order.created_at, attempt=order.attempt
+        )
+
+        # A duplicate id is reported as one, not as an exhausted suffix.
+        session.expunge_all()
+        with pytest.raises(IntegrityError):
+            example["create_order"](session, "a")
+
+    engine.dispose()

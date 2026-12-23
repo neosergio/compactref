@@ -361,11 +361,13 @@ is already taken you can offer attempt 1:
 
 ### With SQLAlchemy
 
-This is not pseudocode. It is lifted from `tests/test_integration.py`,
-which runs it against a real table with a real unique constraint:
+This is not pseudocode. `tests/test_docs.py` runs this exact block against
+a real table with a real unique constraint:
 
 ```python
-from sqlalchemy import String
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, String, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -378,7 +380,11 @@ ORDERS = CompactRef(
 MAX_ATTEMPTS = 10
 
 
-class Order(DeclarativeBase):
+class Base(DeclarativeBase):
+    pass
+
+
+class Order(Base):
     __tablename__ = "orders"
 
     # The real identifier. The reference never replaces it.
@@ -392,8 +398,10 @@ class Order(DeclarativeBase):
         unique=True,
     )
 
-    # Which attempt won. Stored so the reference can be recomputed later.
+    # Which attempt won, and the instant the date came from. Stored so the
+    # reference can be recomputed later.
     attempt: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ReferenceExhausted(RuntimeError):
@@ -401,30 +409,50 @@ class ReferenceExhausted(RuntimeError):
 
 
 def create_order(session: Session, order_id: str) -> Order:
+    # Flush the caller's own pending rows first, so an error in one of them
+    # surfaces as itself and not as a reference to retry.
+    session.flush()
+
+    # Read the clock once, so a retry at midnight stays in the same bucket.
+    created_at = datetime.now(timezone.utc)
+
     for attempt in range(MAX_ATTEMPTS):
+        reference = ORDERS.generate(
+            order_id, generated_at=created_at, attempt=attempt,
+        )
         order = Order(
             id=order_id,
-            reference=ORDERS.generate(order_id, attempt=attempt),
+            reference=reference,
             attempt=attempt,
+            created_at=created_at,
         )
         try:
             with session.begin_nested():
                 session.add(order)
             return order
         except IntegrityError:
-            # The constraint fired. The same attempt would produce the same
-            # string forever, so the next one has to differ.
-            continue
+            # Only a reference held by another order is worth a retry. A
+            # duplicate id, or any other constraint, would fail every time.
+            holder = session.scalar(
+                select(Order.id).where(Order.reference == reference)
+            )
+            if holder is None or holder == order_id:
+                raise
 
     raise ReferenceExhausted(f"{MAX_ATTEMPTS} attempts collided for {order_id}")
 ```
 
-Three things in there are load-bearing:
+Four things in there are load-bearing:
 
-**Store the attempt.** Each attempt is deterministic in its own right, so
-the reference stays recomputable — but only from the source *and the
-attempt that won*. Without that column, a retried reference can never be
-derived again.
+**Store the attempt and the instant.** Each attempt is deterministic in its
+own right, so the reference stays recomputable — but only from the source,
+*the attempt that won* and *the `generated_at` it was made with*. Without
+the first, a retried reference can never be derived again; without the
+second, no reference can be once the day has passed.
+
+**Retry only a taken reference.** `IntegrityError` covers every constraint
+on the table. Retrying a duplicate `id` fails ten times over and then blames
+the suffix length, which was never the problem.
 
 **Keep the original identifier.** The reference is for humans; the ULID is
 for the database. `id` remains the primary key.
