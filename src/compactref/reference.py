@@ -301,7 +301,8 @@ class CompactRef:
         On a ``tolerant`` scheme the coded fields are read back as Crockford
         intends — lower case as upper, I and L as 1, O as 0 — and handed
         back in the spelling generate() uses. The prefix and separators are
-        still matched exactly.
+        still matched exactly. Whitespace pasted around the reference is
+        ignored, not whitespace within it.
 
         The distinction is the one a support desk needs. A reference that
         parses but fails verify() is *shaped* like yours and mistyped. A
@@ -340,6 +341,16 @@ class CompactRef:
                 f"different dates, so there is no telling where the date "
                 f"ends. Use a fixed-width format."
             )
+
+        if self.tolerant:
+            # A Crockford suffix never ends in whitespace. A prefix, on
+            # the other hand, may start with it. Only discard padding
+            # beyond the width of the reference the scheme generates.
+            reference = reference.rstrip()
+            if reference[:1].isspace():
+                width = self.reference_length
+                if width is not None and reference[:-width].isspace():
+                    reference = reference[-width:]
 
         cursor = 0
         joined = False  # whether a separator is due before the next field
@@ -451,9 +462,10 @@ class CompactRef:
         The reference exactly as generate() wrote it.
 
         What to store, look up, or show back once a reference has been
-        typed in. On a ``tolerant`` scheme the input may be lower case, or
-        carry I, L or O where generate() wrote 1, 1 or 0; this returns the
-        spelling your database holds, so a lookup on it finds the row:
+        typed in. On a ``tolerant`` scheme the input may have surrounding
+        whitespace, be lower case, or carry I, L or O where generate()
+        wrote 1, 1 or 0. This returns the spelling your database holds,
+        so a lookup on it finds the row:
 
             >>> orders = CompactRef(
             ...     prefix="ORD",
@@ -500,8 +512,9 @@ class CompactRef:
         whether the reference exists.
 
         On a ``tolerant`` scheme, "exactly" is relaxed to "exactly, once
-        read back as Crockford intends", so True no longer means the string
-        is the stored spelling. Look it up by normalize(), not by the input.
+        stripped of outer padding and read back as Crockford intends".
+        True no longer means the string is the stored spelling. Look it up
+        by normalize(), not by the input.
 
         Built on parse(), so the two cannot drift: the structure is read by
         position — the right prefix, the separators where they belong, each

@@ -669,7 +669,12 @@ orders = CompactRef(
 orders.verify("ORD-20260710-hcp3csx")       # True
 orders.verify("ORD-2O26O7lO-HCP3CSX")       # True — O for 0, l for 1
 orders.normalize("ORD-20260710-hcp3csx")    # 'ORD-20260710-HCP3CSX'
+assert orders.normalize(" ORD-20260710-hcp3csx\n") == "ORD-20260710-HCP3CSX"
 ```
+
+When you paste a reference, a tolerant scheme ignores whitespace around
+it, not inside it. If the configured prefix starts with a space, that
+space is still required. An exact scheme does not trim anything.
 
 **Look up by `normalize()`, not by the input.** On a tolerant scheme,
 `True` from `verify()` no longer means the string is the spelling in your

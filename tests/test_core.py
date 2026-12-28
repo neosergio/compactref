@@ -1840,6 +1840,7 @@ def test_a_tolerant_scheme_reads_a_reference_back_as_crockford_intends() -> (
 
     for typed in (
         "ORD-20260710-hcp3csx",
+        " ORD-20260710-hcp3csx",
         "ORD-2O26O7lO-HCP3CSX",
         "ORD-2o26o7Io-hcp3csx",
         "ORD-20260710-HcP3cSx",
@@ -1853,6 +1854,34 @@ def test_a_tolerant_scheme_reads_a_reference_back_as_crockford_intends() -> (
     assert parsed.date_part == "20260710"
     assert parsed.suffix == "HCP3CS"
     assert parsed.check_character == "X"
+
+
+@pytest.mark.parametrize("padding", [" ", "\n", "\t", "\u00a0"])
+def test_tolerance_accepts_padding_only_at_the_edges(padding: str) -> None:
+    scheme = tolerant_orders()
+    exact = CompactRef(
+        prefix="ORD", separator="-", alphabet=CROCKFORD_BASE32, check=True
+    )
+    reference = scheme.generate(FIXED_ULID, generated_at=FIXED_DATETIME)
+    for pasted in (padding + reference, reference + padding):
+        assert scheme.verify(pasted)
+        assert scheme.parse(pasted) == scheme.parse(reference)
+        assert scheme.normalize(pasted) == reference
+        assert not exact.verify(pasted)
+        with pytest.raises(InvalidReferenceError):
+            exact.normalize(pasted)
+
+    assert not scheme.verify(reference.replace("-", "-" + padding, 1))
+
+
+def test_leading_whitespace_in_the_prefix_remains_required() -> None:
+    scheme = CompactRef(
+        prefix=" ORD", alphabet=CROCKFORD_BASE32, check=True, tolerant=True
+    )
+    reference = scheme.generate(FIXED_ULID, generated_at=FIXED_DATETIME)
+    assert scheme.verify(reference)
+    assert scheme.normalize(f"\t{reference}\r\n") == reference
+    assert not scheme.verify(reference.lstrip())
 
 
 def test_tolerance_reads_a_typo_back_and_still_catches_it() -> None:
@@ -1889,7 +1918,7 @@ def test_tolerance_does_not_reach_the_prefix_or_the_separators() -> None:
         "ORD20260710-hcp3csx",
         "ORD--20260710-hcp3csx",
         "ORD-20260710-hcp3csx-",
-        " ORD-20260710-hcp3csx",
+        "O RD-20260710-hcp3csx",
     ):
         assert scheme.verify(typed) is False, typed
         with pytest.raises(InvalidReferenceError):

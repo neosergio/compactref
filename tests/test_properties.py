@@ -504,7 +504,7 @@ CROCKFORD_SPELLINGS = {
     source=sources,
     at=moments,
     suffix_length=st.integers(min_value=1, max_value=12),
-    prefix=st.sampled_from(["", "ORD"]),
+    prefix=st.sampled_from(["", "ORD", " ORD", "\t"]),
     separator=st.sampled_from(["", "-", "/"]),
     data=st.data(),
 )
@@ -538,5 +538,8 @@ def test_a_tolerant_scheme_accepts_every_reading_of_its_own_reference(
         for character in coded
     )
 
+    assert scheme.verify(reference)
     assert scheme.verify(typed)
     assert scheme.normalize(typed) == reference
+    assert scheme.verify(f"\t{typed}\r\n")
+    assert scheme.normalize(f"  {typed}\n") == reference

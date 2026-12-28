@@ -5,6 +5,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- On a tolerant scheme, `parse()`, `verify()` and `normalize()` accept
+  whitespace around a pasted reference. Exact schemes are unchanged.
+
 ## [1.1.1] - 2026-12-22
 
 Documentation only. No reference changes, and neither does the API.
@@ -659,6 +666,7 @@ strings 0.1.0 produced.
 - `collision_probability()` and `max_references()` size the suffix using
   the birthday model.
 
+[Unreleased]: https://github.com/neosergio/compactref/compare/v1.1.1...main
 [1.1.1]: https://github.com/neosergio/compactref/releases/tag/v1.1.1
 [1.1.0]: https://github.com/neosergio/compactref/releases/tag/v1.1.0
 [1.0.0]: https://github.com/neosergio/compactref/releases/tag/v1.0.0
